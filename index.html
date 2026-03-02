@@ -1,0 +1,190 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>白黒お絵描きツール</title>
+    <style>
+        body { font-family: sans-serif; background-color: #e0e0e0; display: flex; flex-direction: column; align-items: center; padding: 20px; }
+        .toolbar { background: white; padding: 15px; border-radius: 12px; box-shadow: 0 4px 15px rgba(0,0,0,0.1); margin-bottom: 15px; display: flex; gap: 10px; align-items: center; }
+        
+        /* キャンバスの背景（透過を示す市松模様） */
+        .canvas-container { 
+            position: relative; 
+            background-color: white;
+            background-image: linear-gradient(45deg, #eee 25%, transparent 25%), linear-gradient(-45deg, #eee 25%, transparent 25%), linear-gradient(45deg, transparent 75%, #eee 75%), linear-gradient(-45deg, transparent 75%, #eee 75%);
+            background-size: 20px 20px;
+            background-position: 0 0, 0 10px, 10px -10px, -10px 0px;
+            border: 3px solid #333;
+            border-radius: 4px;
+            line-height: 0;
+        }
+        canvas { cursor: crosshair; touch-action: none; }
+
+        /* ボタンデザイン */
+        button { cursor: pointer; padding: 10px 16px; border: 1px solid #ccc; background: #fff; border-radius: 6px; font-weight: bold; transition: 0.2s; }
+        button:hover { background: #f0f0f0; }
+        button.active { background: #333; color: white; border-color: #000; }
+        
+        .color-preview { width: 24px; height: 24px; border: 2px solid #ccc; border-radius: 50%; display: inline-block; vertical-align: middle; }
+        .save-btn { background-color: #007bff; color: white; border: none; }
+        .save-btn:hover { background-color: #0056b3; }
+    </style>
+</head>
+<body>
+
+    <div class="toolbar">
+        <button id="penBtn" class="active">ペン</button>
+        <button id="fillBtn">塗りつぶし</button>
+        <div style="width: 2px; height: 30px; background: #ddd; margin: 0 5px;"></div>
+        
+        <span>色:</span>
+        <button id="blackBtn" class="active" style="color: black;">● 黒</button>
+        <button id="whiteBtn" style="color: #999;">○ 白</button>
+        
+        <div style="width: 2px; height: 30px; background: #ddd; margin: 0 5px;"></div>
+        <button id="undoBtn">↩ 戻る</button>
+        <button id="clearBtn">全消去</button>
+        <button id="downloadBtn" class="save-btn">PNG保存</button>
+    </div>
+
+    <div class="canvas-container">
+        <canvas id="mainCanvas" width="800" height="500"></canvas>
+    </div>
+
+    <script>
+        const canvas = document.getElementById('mainCanvas');
+        const ctx = canvas.getContext('2d', { willReadFrequently: true });
+        
+        let tool = 'pen';
+        let currentColor = '#000000';
+        let drawing = false;
+        
+        // 履歴管理（Undo用）
+        let history = [];
+        saveHistory(); // 初期状態（空）を保存
+
+        // ツール・色選択ボタン
+        const penBtn = document.getElementById('penBtn');
+        const fillBtn = document.getElementById('fillBtn');
+        const blackBtn = document.getElementById('blackBtn');
+        const whiteBtn = document.getElementById('whiteBtn');
+
+        // 色の切り替え
+        blackBtn.onclick = () => { currentColor = '#000000'; blackBtn.classList.add('active'); whiteBtn.classList.remove('active'); };
+        whiteBtn.onclick = () => { currentColor = '#ffffff'; whiteBtn.classList.add('active'); blackBtn.classList.remove('active'); };
+
+        // ツールの切り替え
+        penBtn.onclick = () => { tool = 'pen'; penBtn.classList.add('active'); fillBtn.classList.remove('active'); };
+        fillBtn.onclick = () => { tool = 'fill'; fillBtn.classList.add('active'); penBtn.classList.remove('active'); };
+
+        // 描画処理
+        canvas.addEventListener('mousedown', startAction);
+        window.addEventListener('mousemove', draw);
+        window.addEventListener('mouseup', stopDrawing);
+
+        function startAction(e) {
+            const rect = canvas.getBoundingClientRect();
+            const x = Math.floor(e.clientX - rect.left);
+            const y = Math.floor(e.clientY - rect.top);
+
+            if (tool === 'pen') {
+                drawing = true;
+                ctx.beginPath();
+                ctx.moveTo(x, y);
+                draw(e);
+            } else if (tool === 'fill') {
+                floodFill(x, y);
+                saveHistory(); // 塗りつぶし後に履歴保存
+            }
+        }
+
+        function draw(e) {
+            if (!drawing || tool !== 'pen') return;
+            const rect = canvas.getBoundingClientRect();
+            ctx.lineWidth = 5;
+            ctx.lineCap = 'round';
+            ctx.lineJoin = 'round';
+            ctx.strokeStyle = currentColor;
+
+            ctx.lineTo(e.clientX - rect.left, e.clientY - rect.top);
+            ctx.stroke();
+        }
+
+        function stopDrawing() {
+            if (drawing) {
+                drawing = false;
+                saveHistory(); // 書き終わったタイミングで履歴保存
+            }
+        }
+
+        // 履歴を保存する関数
+        function saveHistory() {
+            if (history.length > 20) history.shift(); // 最大20手まで保存
+            history.push(canvas.toDataURL());
+        }
+
+        // 戻る（Undo）処理
+        document.getElementById('undoBtn').onclick = () => {
+            if (history.length > 1) {
+                history.pop(); // 現在の状態を捨てる
+                const previousState = history[history.length - 1];
+                const img = new Image();
+                img.src = previousState;
+                img.onload = () => {
+                    ctx.clearRect(0, 0, canvas.width, canvas.height);
+                    ctx.drawImage(img, 0, 0);
+                };
+            }
+        };
+
+        // 塗りつぶし（Flood Fill）
+        function floodFill(startX, startY) {
+            const targetColor = ctx.getImageData(startX, startY, 1, 1).data;
+            const fillRgb = currentColor === '#000000' ? [0,0,0,255] : [255,255,255,255];
+
+            if (colorsMatch(targetColor, fillRgb)) return;
+
+            const imageData = ctx.getImageData(0, 0, canvas.width, canvas.height);
+            const pixels = imageData.data;
+            const stack = [[startX, startY]];
+
+            while (stack.length > 0) {
+                const [x, y] = stack.pop();
+                const offset = (y * canvas.width + x) * 4;
+
+                if (colorsMatch(Array.from(pixels.slice(offset, offset + 4)), targetColor)) {
+                    pixels[offset] = fillRgb[0];
+                    pixels[offset + 1] = fillRgb[1];
+                    pixels[offset + 2] = fillRgb[2];
+                    pixels[offset + 3] = 255;
+
+                    if (x > 0) stack.push([x - 1, y]);
+                    if (x < canvas.width - 1) stack.push([x + 1, y]);
+                    if (y > 0) stack.push([x, y - 1]);
+                    if (y < canvas.height - 1) stack.push([x, y + 1]);
+                }
+            }
+            ctx.putImageData(imageData, 0, 0);
+        }
+
+        function colorsMatch(c1, c2) {
+            return c1[0] === c2[0] && c1[1] === c2[1] && c1[2] === c2[2] && c1[3] === c2[3];
+        }
+
+        // 全消去
+        document.getElementById('clearBtn').onclick = () => {
+            ctx.clearRect(0, 0, canvas.width, canvas.height);
+            saveHistory();
+        };
+
+        // ダウンロード
+        document.getElementById('downloadBtn').onclick = () => {
+            const link = document.createElement('a');
+            link.download = 'drawing_bw.png';
+            link.href = canvas.toDataURL('image/png');
+            link.click();
+        };
+    </script>
+</body>
+</html>
